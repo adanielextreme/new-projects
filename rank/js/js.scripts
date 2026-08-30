@@ -1,0 +1,289 @@
+const STORAGE_KEY = 'guestboard_data';
+const ticketTypes = ['Regular', 'VIP', 'VVIP'];
+
+const defaultGuests = [
+  { id: 1, name: 'Michael', contact: 'michael@example.com', ticket: 'VIP', price: 10000, checkedIn: true },
+  { id: 2, name: 'Sarah', contact: 'sarah@example.com', ticket: 'Regular', price: 5000, checkedIn: false },
+  { id: 3, name: 'Daniel', contact: 'daniel@example.com', ticket: 'VVIP', price: 20000, checkedIn: true },
+  { id: 4, name: 'Tolu', contact: 'tolu@example.com', ticket: 'VIP', price: 10000, checkedIn: false }
+];
+
+let guests = loadGuests();
+let activeFilter = 'all';
+let searchTerm = '';
+let sortType = 'newest';
+
+const elements = {
+  totalGuests: document.getElementById('totalGuests'),
+  checkedInCount: document.getElementById('checkedInCount'),
+  notArrivedCount: document.getElementById('notArrivedCount'),
+  vipCount: document.getElementById('vipCount'),
+  totalRevenue: document.getElementById('totalRevenue'),
+  searchInput: document.getElementById('searchInput'),
+  sortSelect: document.getElementById('sortSelect'),
+  tableBody: document.getElementById('guestTableBody'),
+  modal: document.getElementById('guestModal'),
+  modalTitle: document.getElementById('modalTitle'),
+  guestForm: document.getElementById('guestForm'),
+  guestId: document.getElementById('guestId'),
+  guestName: document.getElementById('guestName'),
+  guestContact: document.getElementById('guestContact'),
+  guestTicket: document.getElementById('guestTicket'),
+  guestPrice: document.getElementById('guestPrice'),
+  addGuestBtn: document.getElementById('addGuestBtn'),
+  closeModalBtn: document.getElementById('closeModalBtn'),
+  cancelGuestBtn: document.getElementById('cancelGuestBtn')
+};
+
+initialize();
+
+function initialize() {
+  bindEvents();
+  render();
+}
+
+function bindEvents() {
+  elements.searchInput.addEventListener('input', (event) => {
+    searchTerm = event.target.value.trim().toLowerCase();
+    render();
+  });
+
+  elements.sortSelect.addEventListener('change', (event) => {
+    sortType = event.target.value;
+    render();
+  });
+
+  document.querySelectorAll('.filter-btn').forEach((button) => {
+    button.addEventListener('click', () => {
+      activeFilter = button.dataset.filter;
+      document.querySelectorAll('.filter-btn').forEach((item) => item.classList.toggle('active', item === button));
+      render();
+    });
+  });
+
+  elements.addGuestBtn.addEventListener('click', () => openGuestModal());
+  elements.closeModalBtn.addEventListener('click', closeGuestModal);
+  elements.cancelGuestBtn.addEventListener('click', closeGuestModal);
+
+  elements.guestForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    saveGuest();
+  });
+}
+
+function loadGuests() {
+  const saved = localStorage.getItem(STORAGE_KEY);
+
+  if (!saved) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(defaultGuests));
+    return [...defaultGuests];
+  }
+
+  try {
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) && parsed.length ? parsed : [...defaultGuests];
+  } catch (error) {
+    return [...defaultGuests];
+  }
+}
+
+function saveGuests() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(guests));
+}
+
+function getFilteredGuests() {
+  let list = [...guests];
+
+  if (searchTerm) {
+    list = list.filter((guest) => guest.name.toLowerCase().includes(searchTerm) || guest.contact.toLowerCase().includes(searchTerm));
+  }
+
+  if (activeFilter !== 'all') {
+    if (activeFilter === 'checked-in') {
+      list = list.filter((guest) => guest.checkedIn);
+    } else if (activeFilter === 'waiting') {
+      list = list.filter((guest) => !guest.checkedIn);
+    } else {
+      list = list.filter((guest) => guest.ticket === activeFilter);
+    }
+  }
+
+  switch (sortType) {
+    case 'alpha':
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      break;
+    case 'price-high':
+      list.sort((a, b) => b.price - a.price);
+      break;
+    case 'price-low':
+      list.sort((a, b) => a.price - b.price);
+      break;
+    default:
+      list.sort((a, b) => b.id - a.id);
+      break;
+  }
+
+  return list;
+}
+
+function renderStats() {
+  const total = guests.length;
+  const checkedIn = guests.filter((guest) => guest.checkedIn).length;
+  const notArrived = total - checkedIn;
+  const vipGuests = guests.filter((guest) => guest.ticket === 'VIP' || guest.ticket === 'VVIP').length;
+  const revenue = guests.reduce((sum, guest) => sum + Number(guest.price || 0), 0);
+
+  elements.totalGuests.textContent = total;
+  elements.checkedInCount.textContent = checkedIn;
+  elements.notArrivedCount.textContent = notArrived;
+  elements.vipCount.textContent = vipGuests;
+  elements.totalRevenue.textContent = formatCurrency(revenue);
+}
+
+function renderTable() {
+  const rows = getFilteredGuests();
+
+  if (!rows.length) {
+    elements.tableBody.innerHTML = '<tr><td colspan="5" class="empty-row">No guests match your search.</td></tr>';
+    return;
+  }
+
+  elements.tableBody.innerHTML = rows
+    .map((guest) => {
+      const ticketClass = guest.ticket === 'VIP' ? 'ticket-vip' : guest.ticket === 'VVIP' ? 'ticket-vvip' : 'ticket-regular';
+      const statusClass = guest.checkedIn ? 'status-checked' : 'status-waiting';
+      const statusText = guest.checkedIn ? 'Checked In' : 'Waiting';
+
+      return `
+        <tr>
+          <td>
+            <span class="guest-name">${escapeHtml(guest.name)}</span>
+            <span class="guest-meta">${escapeHtml(guest.contact)}</span>
+          </td>
+          <td><span class="ticket-badge ${ticketClass}">${guest.ticket}</span></td>
+          <td>${formatCurrency(guest.price)}</td>
+          <td><span class="status-pill ${statusClass}">${statusText}</span></td>
+          <td>
+            <div class="table-actions">
+              <button class="action-btn check" type="button" data-action="toggle" data-id="${guest.id}">${guest.checkedIn ? 'Undo' : 'Check In'}</button>
+              <button class="action-btn edit" type="button" data-action="edit" data-id="${guest.id}">Edit</button>
+              <button class="action-btn delete" type="button" data-action="delete" data-id="${guest.id}">Delete</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  document.querySelectorAll('[data-action]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = Number(button.dataset.id);
+      const action = button.dataset.action;
+
+      if (action === 'toggle') {
+        toggleCheckIn(id);
+      }
+
+      if (action === 'edit') {
+        openGuestModal(id);
+      }
+
+      if (action === 'delete') {
+        deleteGuest(id);
+      }
+    });
+  });
+}
+
+function render() {
+  renderStats();
+  renderTable();
+}
+
+function openGuestModal(id = null) {
+  const guest = id === null ? null : guests.find((item) => item.id === id);
+
+  elements.modalTitle.textContent = guest ? 'Edit Guest' : 'Add Guest';
+  elements.guestId.value = guest ? guest.id : '';
+  elements.guestName.value = guest ? guest.name : '';
+  elements.guestContact.value = guest ? guest.contact : '';
+  elements.guestTicket.value = guest ? guest.ticket : 'Regular';
+  elements.guestPrice.value = guest ? guest.price : 0;
+
+  elements.modal.classList.remove('hidden');
+  elements.modal.setAttribute('aria-hidden', 'false');
+  elements.guestName.focus();
+}
+
+function closeGuestModal() {
+  elements.guestForm.reset();
+  elements.guestId.value = '';
+  elements.modal.classList.add('hidden');
+  elements.modal.setAttribute('aria-hidden', 'true');
+}
+
+function saveGuest() {
+  const name = elements.guestName.value.trim();
+  const contact = elements.guestContact.value.trim();
+  const ticket = elements.guestTicket.value;
+  const price = Number(elements.guestPrice.value || 0);
+
+  if (!name || !contact || !ticket || price < 0) {
+    return;
+  }
+
+  const guestId = elements.guestId.value ? Number(elements.guestId.value) : Date.now();
+  const existingIndex = guests.findIndex((item) => item.id === guestId);
+
+  if (existingIndex >= 0) {
+    guests[existingIndex] = { ...guests[existingIndex], name, contact, ticket, price };
+  } else {
+    guests.unshift({
+      id: guestId,
+      name,
+      contact,
+      ticket,
+      price,
+      checkedIn: false
+    });
+  }
+
+  saveGuests();
+  closeGuestModal();
+  render();
+}
+
+function toggleCheckIn(id) {
+  const guest = guests.find((item) => item.id === id);
+
+  if (!guest) {
+    return;
+  }
+
+  guest.checkedIn = !guest.checkedIn;
+  saveGuests();
+  render();
+}
+
+function deleteGuest(id) {
+  guests = guests.filter((guest) => guest.id !== id);
+  saveGuests();
+  render();
+}
+
+function formatCurrency(value) {
+  return new Intl.NumberFormat('en-NG', {
+    style: 'currency',
+    currency: 'NGN',
+    maximumFractionDigits: 0
+  }).format(value);
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
